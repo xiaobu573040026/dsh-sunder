@@ -243,6 +243,33 @@ $ node bin/sunder.mjs verify
 
 ---
 
+## 真机实测数据（2026-12-02，DSH 0.2.2-rc.5）
+
+重启后连发 6 次请求，`/sunder/api/state` 的计数：
+
+```json
+{ "injects": 6, "injected": 0, "already": 0, "cloneFallback": 6, "errors": 0, "lastError": "" }
+```
+
+三个数字各自说明一件事：
+
+| 数字 | 含义 |
+|---|---|
+| `cloneFallback: 6 / injects: 6` | 主对话 **6 次全部走克隆重发，100% 成功**。就地改写一次都没生效——因为 `dsh-agent-loop/lib/index.js:1098` 的 `buildRequest()` 返回的是 `Object.freeze(...)`。这是设计决定的，不是缺陷，别去"修"它 |
+| `errors: 0` | 上一版那个 `cannot get property "llm" without inject` 彻底消失 |
+| 注入长度 `0 → 125` | 主对话的 `options.system` 初值是空字符串：本机 `systemPromptUpdate: "in-history"` 模式下系统提示被打包进 messages，所以这 125 字符是 `system` 字段里唯一的内容，直送模型 |
+
+链路为什么算有效（两个 adapter 都读 `options.system`）：
+
+```js
+// dsh-llm-pi-ai/lib/index.js:1291
+const text = [options.system];
+// dsh-llm-deepseek/lib/index.js:1777
+const system = [options.system, historySystem].filter(Boolean).join("\n\n");
+```
+
+一条命令复现这份数据：`node scripts/accept.mjs`。
+
 ## 一次真实事故：verify 全绿，但一次都没注入（v0.2.0 修复）
 
 装好后的第一轮实测，面板显示「拦截 126 / 已注入 2」。翻 `.state/events.jsonl`，35 条重复记录：

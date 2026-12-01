@@ -2,6 +2,12 @@
 
 本文件记录每个版本"为什么改"，而不只是"改了什么"。格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [0.2.3] - 2026-12-01
+
+真机实测通过：6 次请求全部走克隆重发、100% 成功、0 异常（injects=6 / cloneFallback=6 / injected=0 / errors=0）。README 补实测数据表，并给出两个 adapter 读 options.system 的源码依据（pi-ai:1291、deepseek:1777），说明注入内容确实直达模型。新增 scripts/accept.mjs（一键验收）与 scripts/diagnose.mjs（按失败原文分组诊断）。
+
+- 详见仓库标签 v0.2.3 与 releases/ 下的打包产物。
+
 ## [0.2.2] - 2026-12-01
 
 打包排除 docs/cards：v0.2.1 的 zip 把四张小红书配图（663 KB）一起卷了进去，706 KB 里大部分是图片而非代码。本版回到 70 KB 量级。功能与 0.2.1 一致。
