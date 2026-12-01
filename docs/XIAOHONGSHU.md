@@ -129,17 +129,17 @@ Cordis 是依赖注入容器——没在 `inject` 里声明的服务，访问它
 
 ## 配图脚本（9 张，按顺序发）
 
-**图 1 · 封面**
+**图 1 · 封面**（已生成：`docs/cards/card-1-cover.png`）
 深色底 + 大字标题「给 DSH 写了个全局破甲插件」。下方一行小字：`任何模式生效 · 只追加不替换 · 附源码`。
 右上角放一个小的「v0.2.0」版本角标。整体用蓝紫渐变（#6366f1 → #22d3ee），和面板 UI 同色系。
 
-**图 2 · 痛点对比表**
+**图 2 · 痛点对比表**（已生成：`docs/cards/card-2-vs.png`）
 左右两栏：
 左「常见做法」：只对新建模式生效 / 替换系统提示词 / 无观测
 右「本项目」：host 级所有模式 / 只追加不改写 / verify 计数器
 用红叉和绿勾，一屏看完。
 
-**图 3 · 两层架构图**
+**图 3 · 两层架构图**（已生成：`docs/cards/card-3-arch.png`）
 直接截 README 里那张 ASCII 流程图，重新用图形工具画一版更好：
 `你的消息 → preset → 第1层 section（政策段）→ 第2层 llm/stream（运行期段）→ 模型`
 在「第 1 层」旁边标「与 preset 无关 · 所有模式共用」。
@@ -160,7 +160,7 @@ Cordis 是依赖注入容器——没在 `inject` 里声明的服务，访问它
 面板「事件」页，能看到 `apply` / `section` / `inject mode=in-place level=3 +412ch` / `refusal score=6` 这些行。
 这张证明「有数字，不靠感觉」。
 
-**图 8 · 安装三步卡片**
+**图 8 · 安装三步卡片**（已生成：`docs/cards/card-4-install.png`）
 ```
 1  pnpm add link:<仓库路径>
 2  bundles 数组加 dsh-sunder
