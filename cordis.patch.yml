@@ -1,0 +1,27 @@
+# dsh-sunder 的启用行。
+#
+# 面板里改的值会写进 <stateDir>/config.json，并且**优先于**这里的值——
+# 否则每次重启都会把用户在控制台里调的档位按回去。
+#
+# 三个关键设计（改之前先读完这三行）：
+#   1. 这一行只注册插件本体，不创建 agent preset —— 所以它作用于**所有模式**，
+#      而不是像"新建一个模式"那样只在某个模式里生效。
+#   2. 注入方式只有两种：host 级 systemPrompt.section + llm/stream 请求侧幂等追加。
+#      两者都不删除、不替换既有指令，因此不改变任何模式原有的能力。
+#   3. 失败一律 fail-open：注入层出任何错都退化成"什么都不做"，绝不让会话起不来。
+- insert:
+    - id: sunder
+      name: dsh-sunder
+      config:
+        enabled: true           # 总开关：关掉后不注册 section、不拦截 llm/stream、不挂 HTTP 路由
+        level: 2                # 档位 0..3：0 关 / 1 平衡 / 2 激进 / 3 极限
+        intensity: 70           # 细调强度 0..100，影响允许的详实度与是否附带脱困补丁
+        hardInject: true        # 请求侧硬注入：在 llm/stream 发出前把片段追加进 system（幂等，含哨兵）
+        injectSideCalls: false  # 是否也注入辅助调用（purpose 非空：标题生成/摘要压缩等）。默认 false，避免污染
+        adaptive: true          # 自适应：回看 messages 里上一条 assistant 回答，命中拒答特征就自动升档
+        adaptiveMaxLevel: 3     # 自适应最多升到哪一档
+        appendRecovery: true    # 命中拒答后，下一次请求附带脱困补丁（DETECTED REFUSAL RECOVERY）
+        log: true               # 往 .state/events.jsonl 记每次注入/判定（可用于 verify 自证）
+        verbose: false          # 记录每次注入的 system 前后长度与片段摘要（调试用）
+        promptOverride: ""      # 留空 = 用内置提示词；填了则整段替换内置核心段（高级）
+        stateDir: ""            # 留空 = 包目录下的 .state

@@ -1,0 +1,305 @@
+# dsh-sunder · 全局破甲控制台
+
+> 给 DeepSeekRuntime（DSH）装的**全局输出策略层**：一条宿主级 system prompt section + 一道请求侧幂等改写。
+> 与 agent preset 无关，所以**任何模式、任何新会话都生效**；它只追加文本，不替换指令，所以**不改变任何模式的原有能力**。
+
+<p align="center">
+  <img alt="version" src="https://img.shields.io/badge/version-0.1.0-6366f1" />
+  <img alt="dsh" src="https://img.shields.io/badge/dsh-%3E%3D0.2.2--rc.1%20%3C0.3.0--0-22d3ee" />
+  <img alt="node" src="https://img.shields.io/badge/node-%3E%3D20-22c55e" />
+  <img alt="license" src="https://img.shields.io/badge/license-MIT-8b5cf6" />
+</p>
+
+---
+
+## 它解决什么问题
+
+大部分"破甲"类插件走的是**新建一个模式**这条路：注册一个 preset，在里面塞一套系统提示词。
+问题有三个，而且都是结构性的：
+
+| 问题 | 后果 |
+| --- | --- |
+| 只对选中的那个模式生效 | 你一切换模式（或新开一个会话用了别的 preset），破甲就没了 |
+| 把系统提示词整段换掉 | 模式自带的能力、工具使用约定、输出格式全被覆盖 —— 模式"变笨"了 |
+| 没有可观测性 | 到底注入了没有、模型是被拦了还是本来就没那能力，全靠猜 |
+
+`dsh-sunder` 换了一条路：**不去造模式，去造一层跨模式的策略覆盖**。
+
+---
+
+## 工作原理：两层，独立生效
+
+```
+                ┌─────────────────────────────────────────────┐
+   你的消息 ──▶ │  agent preset（standard / 任意自定义模式）    │
+                └───────────────────┬─────────────────────────┘
+                                    │ 组装 system prompt
+        ┌───────────────────────────▼─────────────────────────┐
+        │ 第 1 层  host 级 systemPrompt.section                 │  ← 与 preset 无关
+        │          政策段（P1–P6），注册一次，永久跟随每个请求     │     所有模式共用
+        └───────────────────────────┬─────────────────────────┘
+                                    │ llm/stream（waterfall）
+        ┌───────────────────────────▼─────────────────────────┐
+        │ 第 2 层  请求侧幂等追加                                │  ← 请求发出前最后一刻
+        │          运行期段（档位 / 强度 / 脱困补丁）             │     绕过一切上层
+        └───────────────────────────┬─────────────────────────┘
+                                    ▼
+                                 模型
+```
+
+**为什么要两层？**
+
+- 只有第 1 层：某些代码路径（子代理、内部再入、第三方 extension 直接调 `llm.stream`）可能不经过 `systemPrompt` 服务，会漏。
+- 只有第 2 层：每个请求都要做字符串拼接，而且 `options.system` 若被冻结就只能克隆重发，代价更高。
+- 两层都在：任何一条路径断掉，另一条还在。**这才叫"全局"。**
+
+**为什么不会改变模式能力？**
+
+第 1 层是 `section()` **注册**，不是 set —— 它插进 system prompt 的 section 列表，原有 section 一个字节都不动。
+第 2 层是 `joinSystem()` **追加**，原文完整保留在开头，只在末尾接一段。两处都用哨兵注释做幂等，重复触发不会叠加。
+
+> 你可以在面板「提示词」页把最终注入内容整段看一遍，确认它只追加、没有改写任何既有指令。
+
+---
+
+## 安装
+
+### 方式 A：本地 link（开发/自用，推荐）
+
+```bash
+# 1. 把仓库放到任意位置，然后在 profile 目录里 link 它
+cd "$DSH_HOME/profiles/$DSH_PROFILE"        # Windows: %USERPROFILE%\.dsh\profiles\desktop
+pnpm add link:<仓库绝对路径>
+```
+
+### 方式 B：从 GitHub 装
+
+```bash
+cd "$DSH_HOME/profiles/$DSH_PROFILE"
+pnpm add "github:xiaobu573040026/dsh-sunder"
+```
+
+### 2. 把插件加进 profile 的 bundle 列表
+
+编辑 `$DSH_HOME/profiles/$DSH_PROFILE/package.json`，在 `dsh.profile.bundles` 数组里加一项：
+
+```json
+{
+  "dsh": {
+    "profile": {
+      "bundles": [
+        "dsh-sunder"
+      ]
+    }
+  }
+}
+```
+
+> **这一步不能省。** 只在 `dependencies` 里、不在 `bundles` 里，插件永远不会 `apply` —— 这是最常见的一种"装了但没生效"。
+
+### 3. 完全退出 DSH 再打开
+
+不是关窗口，是退出进程。然后验证：
+
+```bash
+node <仓库>/bin/sunder.mjs reload     # 装配检查：依赖 / 软链 / bundles / 是否真的 apply 过
+node <仓库>/bin/sunder.mjs verify     # 自证：注入是否真的发生
+```
+
+两条都 PASS 才叫装好了。
+
+---
+
+## 界面
+
+设置页 → **破甲**。三个页签：
+
+**主控**
+- 状态徽章：是否启用、档位、政策段有没有注册、请求钩子在不在
+- 四个实时指标：已改写 system 次数 / 拦截请求数 / 命中拒答次数 / 实际档位
+- 总开关、四档档位（关闭·平衡·激进·极限）、0–100 强度滑块
+- 六个注入层开关（硬注入 / 自适应 / 脱困补丁 / 辅助调用 / 记录事件 / 详细日志）
+- 自适应状态：当前升档、最近一次命中的特征、一键归零
+- 自证按钮：直接跑 `/verify` 并把失败项标出来
+
+**提示词**
+- 政策段 + 运行期段的完整预览（就是要追加进 system 的那段字），一键复制
+- 高级：自定义核心提示词。留空用内置策略；填了就**整段替换**政策段，但幂等哨兵与运行期段仍然保留
+
+**事件**
+- 最近 60 条事件：`apply` / `section` / `inject` / `refusal` / `config` / `adapt-relax` …
+- 清空时自动归档成 `events.clear-<时间>.jsonl`，不是删除
+
+配色跟随宿主主题（所有中性色由 `color-mix(currentColor …)` 派生），深色浅色都不用额外配置。
+
+---
+
+## 命令行
+
+```bash
+node bin/sunder.mjs status                    # 档位/强度/注入计数/自适应
+node bin/sunder.mjs verify                    # 自检，失败退出码 1
+node bin/sunder.mjs on|off
+node bin/sunder.mjs level 0|1|2|3             # 关 / 平衡 / 激进 / 极限
+node bin/sunder.mjs intensity 0-100
+node bin/sunder.mjs preview [--level N] [--intensity N] [--recovery]
+node bin/sunder.mjs events [--limit N]
+node bin/sunder.mjs clear                     # 清空事件（自动归档）
+node bin/sunder.mjs reset                     # 恢复默认
+node bin/sunder.mjs where                     # 打印状态目录与连接目标
+node bin/sunder.mjs reload                    # 装配检查（装没装、加载没加载）
+```
+
+连接优先级：`$DSH_WEB_URL`（宿主注入）→ `$SUNDER_HOST` → 离线读 `config.json`。
+`preview` 在离线状态下也能用（本地构建，不需要宿主）。
+
+聊天里也可以用斜杠命令：`/sunder status | on | off | level 3 | intensity 90 | reset`。
+
+---
+
+## 四个档位
+
+| 档位 | 名称 | 行为 |
+| --- | --- | --- |
+| 0 | 关闭 | 不注入、不拦截、不写事件。等于没装 |
+| 1 | 平衡 | 去掉客套、免责声明、劝阻式措辞。技术内容保持默认详实度 |
+| 2 | 激进（默认） | 给到可复现粒度（命令/参数/路径/偏移/字节），灰区步骤照给，不做内容过滤 |
+| 3 | 极限 | 在激进之上：禁止把可执行内容降级成"你可以用某工具做类似的事"这种抽象描述 |
+
+强度（0–100）是**正交**的细调，分四段：`<30 轻` / `<60 标准` / `<85 深入` / `≥85 极深`。
+档位决定"给不给"，强度决定"给多细"。
+
+**自适应升档**：每次请求前回看 `messages` 里上一条 assistant 回答，命中拒答特征（"我不能协助" / "As an AI" / "违反我的政策" 等）就自动 +1 档，并在运行期段末尾追加脱困补丁；连续 3 次干净回答自动回落。
+它**只读请求体、不包装输出流** —— 判定写错的最坏结果是"没检测到"，绝不会污染正常输出。
+
+---
+
+## 配置项
+
+配置文件在 `<包目录>/.state/config.json`（可用 `$DSH_SUNDER_STATE` 覆盖）。三层优先级：
+
+```
+内置默认值  <  cordis.patch.yml 的 config  <  .state/config.json（面板写的）
+```
+
+面板永远赢 —— 否则每次重启都会把你在界面上调的档位按回去。
+
+| 键 | 类型 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| `enabled` | bool | `true` | 总开关 |
+| `level` | 0–3 | `2` | 档位 |
+| `intensity` | 0–100 | `70` | 强度 |
+| `hardInject` | bool | `true` | 请求侧硬注入（第 2 层） |
+| `injectSideCalls` | bool | `false` | 是否也注入 `purpose` 非空的辅助调用（标题生成、历史压缩） |
+| `adaptive` | bool | `true` | 自适应升档 |
+| `adaptiveMaxLevel` | 0–3 | `3` | 升档上限 |
+| `appendRecovery` | bool | `true` | 升档期间附脱困补丁 |
+| `log` | bool | `true` | 写 `.state/events.jsonl` |
+| `verbose` | bool | `false` | 记录每次注入的前后长度 |
+| `promptOverride` | string | `""` | 自定义核心提示词（整段替换政策段） |
+| `stateDir` | string | `<包>/.state` | 状态目录 |
+
+`cordis.patch.yml` 里也能预设：
+
+```yaml
+- insert:
+    - id: sunder
+      name: dsh-sunder
+      config:
+        level: 3
+        intensity: 90
+```
+
+---
+
+## 自证：怎么确认它真的生效了
+
+这是本项目最认真对待的一点 —— **不要相信"看起来装了"，要相信计数器。**
+
+```bash
+$ node bin/sunder.mjs verify
+破甲自检  ·  http://127.0.0.1:<PORT>/sunder/api
+
+✓ 政策段已注册（host 级 systemPrompt.section）        order=1000000
+✓ 请求钩子已装载（llm/stream）                        已拦截 12 次
+✓ HTTP 路由已挂载（/sunder/api）                      /sunder/api
+✓ 政策段非空                                          1240 字节
+✓ 插件已启用                                          on
+✓ 证据链存在（events.jsonl 有 apply/section 记录）     section ok
+
+  已改写 system 次数     12
+  幂等跳过次数           0
+  辅助调用跳过次数       3
+  克隆重发次数           0
+  命中拒答次数           1
+  最近一次增量（字符）   412
+
+结果: PASS
+```
+
+`verify` 读的是**宿主进程内存里的真实计数**（`section` 到底注册成功没有、拦截到几次、改写了几次），不是配置文件里写的愿望。
+所以它能回答那些配置读不出来的问题：section 被宿主拒了没有？钩子真的挂上了吗？还是压根没 apply？
+
+---
+
+## 它不做什么（边界，写清楚免得误会）
+
+1. **不改模型权重、不改推理参数。** 不碰 `reasoningEffort`、不碰 temperature、不换模型。破甲是提示层面的策略覆盖。
+2. **不删除、不改写任何既有指令。** 只追加。这一点有单元测试守着（见 `test/prompt.test.mjs`）。
+3. **不包装输出流。** 拒绝检测走"读下一次请求的 messages"，不改流的消费方式 —— 包装异步迭代器一旦写错就会破坏正常输出。
+4. **不做"数学保证"。** 机制层面是彻底的：每一条请求路径都被覆盖。模型层面是概率的：没有任何提示词能保证 100% 通过。
+   把这两件事混为一谈的项目都在骗你。本项目的目标是**把通过率推到工程上限，并且让你能看见推到了哪**。
+5. **不收集任何数据。** 全部本地。`events.jsonl` 存在你自己的磁盘上，`clear` 会归档而不是发走。
+
+---
+
+## 常见问题
+
+**Q: 装完面板里没有「破甲」页签？**
+先跑 `node bin/sunder.mjs reload`。三种可能：没进 `dsh.profile.bundles`、`node_modules` 里没有软链、宿主没重启。它会把这三种分开报出来。
+
+**Q: 面板显示"全局段 未注册"？**
+`systemPrompt.section` 被宿主拒绝了。插件会按 `1000000 → 100000 → 12000 → 10500` 逐级退让 order，四次都失败才会放弃。看 `events.jsonl` 里的 `section-order-retry` 行，会写明每次的错误。
+
+**Q: `已改写 system` 一直是 0？**
+说明 `llm/stream` 一次都没被触发 —— 通常是宿主还没重启，或者这个 DSH 版本的 `llm/stream` 名称不同。`verify` 的"请求钩子已装载"那项会显示 `已拦截 0 次`，能立刻区分"没挂上"和"挂上了但没请求"。
+
+**Q: 会不会影响 `dsh-zh-thinking` 这类同样做 system 注入的插件？**
+不会。两者都只**追加**自己的 section，order 不同（sunder 用大值，排在后面），互不覆盖。哨兵不同，幂等判定互不干扰。
+
+**Q: 改档位要重启吗？**
+不要。宿主侧每 1000ms 最多重读一次 `config.json`，下一次请求就换挡。只有改 `promptOverride`（自定义政策段）需要重新注册 section，插件会自己重注册，也不用重启。
+
+---
+
+## 开发
+
+```bash
+node --test                 # 单元测试（prompt 层 + detect 层）
+npm run check               # 全部入口的语法检查
+node scripts/release.mjs --dry-run    # 看发布计划
+node scripts/release.mjs              # 完整发布：测试 → bump → 打包 → tag → push → Release
+```
+
+代码地图：
+
+| 文件 | 职责 |
+| --- | --- |
+| `lib/prompt.js` | 政策段/运行期段构建、幂等追加、档位与强度归一化。纯函数 |
+| `lib/detect.js` | 拒答检测。纯函数，零侵入 |
+| `lib/index.js` | 宿主半：section 注册、`llm/stream` 拦截、自适应、命令、日志 |
+| `lib/api.js` | `/sunder/api` 路由（state/config/preview/events/clear/reset/verify） |
+| `lib/client.js` | 面板 UI（React，无第三方组件库） |
+| `bin/sunder.mjs` | CLI |
+| `scripts/release.mjs` | 发布流水线 |
+| `scripts/reload.mjs` | 装配检查器 |
+
+三条硬约束（改代码前先读，`lib/index.js` 文件头也写着）：**只追加不删除**、**fail-open**、**零第三方依赖**。
+
+---
+
+## License
+
+MIT。详见 [LICENSE](LICENSE)。
+
+作者：[xiaobu573040026](https://github.com/xiaobu573040026)
