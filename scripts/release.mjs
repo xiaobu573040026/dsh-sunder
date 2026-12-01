@@ -166,8 +166,8 @@ function stagePackage() {
     fs.cpSync(src, path.join(staging, item), { recursive: true });
     copied.push(item);
   }
-  // 包里不该有本地产物
-  for (const junk of [".state", "releases", "node_modules", ".git"]) {
+  // 包里不该有本地产物 / 大体积配图（docs/cards 只服务小红书，不进 npm 包）
+  for (const junk of [".state", "releases", "node_modules", ".git", "docs/cards"]) {
     fs.rmSync(path.join(staging, junk), { recursive: true, force: true });
   }
   return { staging, copied };
