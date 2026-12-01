@@ -65,7 +65,14 @@ async function call(method, suffix, body) {
   } catch {
     throw new Error(`宿主返回非 JSON（HTTP ${res.status}）: ${text.slice(0, 120)}`);
   }
-  if (!res.ok) throw new Error(parsed?.error || `HTTP ${res.status}`);
+  if (!res.ok) {
+    // 404 不是"路径写错"，而是"插件压根没被加载"——这两种的应对完全不同，所以要分开说。
+    const hint =
+      res.status === 404
+        ? "（404 = 插件未加载：完全退出 DSH 再打开；在此之前可先跑 sunder reload 确认装配）"
+        : "";
+    throw new Error((parsed?.error || `HTTP ${res.status}`) + hint);
+  }
   return parsed;
 }
 
