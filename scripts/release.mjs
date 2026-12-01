@@ -259,7 +259,7 @@ function main() {
   }
   const tests = run(process.execPath, ["--test"], { inherit: false });
   if (tests.code !== 0) fail(`测试未通过\n${tests.out}\n${tests.err}`);
-  const passLine = (tests.out.match(/# pass (\d+)/) || [])[1] || "?";
+  const passLine = (tests.out.match(/(?:^|\s)pass (\d+)/m) || [])[1] || "?";
   log(`测试通过: ${passLine} 条`);
 
   // ---- 2. 版本号 ----
