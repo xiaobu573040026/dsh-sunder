@@ -1,6 +1,6 @@
 {
   "name": "dsh-sunder",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Global armor-break console for DSH: a host-level system-prompt section plus a request-side idempotent rewrite that applies to every agent preset and every mode, with a panel, adaptive escalation and a CLI verifier.",
   "type": "module",
   "main": "lib/index.js",
