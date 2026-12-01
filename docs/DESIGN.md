@@ -45,8 +45,20 @@
 **幂等怎么做**：追加内容以 `<!--sunder:runtime:v1-->` 开头，注入前先检查 `system.includes(RUNTIME_SENTINEL)`；命中就跳过。
 用注释当哨兵而不是普通文本，是因为注释不会被模型当成指令读，同时对字符串检测足够唯一。
 
-**为什么不克隆重发**：`options` 通常是可变对象，就地赋值即可。只有赋值抛错（对象被冻结）时才走 `ctx.llm.stream({ ...options, system, [SKIP]: true })`。
-克隆体必须带 `Symbol.for("dsh-sunder.re-entry")`，否则监听器会拦到自己的克隆请求 → 无限递归。**用 `Symbol.for` 而不是模块内 Symbol**：多个包实例（link 安装 + 打包安装同时存在）也能共享同一个 key。
+**为什么必须准备克隆重发（原先这句写错了）**：本节最初写的是「`options` 通常是可变对象，就地赋值即可，只有抛错才克隆」——**这是错的**。`dsh-agent-loop/lib/index.js:1098` 里 `buildRequest()` 直接返回：
+
+```js
+return markAgentLoopRequest(Object.freeze({
+  ...header.config, messages: boundaryMessages, toolHistory: session.toolHistory(), ...,
+  sessionId: this.session.id, signal
+}));
+```
+
+主对话的 `request` 在发出前就被 `Object.freeze` 了（`messages` 还逐条 `deepFreeze`，见 L1090-L1097）。也就是说**就地改写对主对话 100% 无效**，克隆不是兜底而是主路径。
+
+现在实现为：先用 `Object.isFrozen(options)` 一次判断——冻结就直接克隆（不再靠 try/catch 撞一次异常），非冻结的次级调用（如 session-title 自己拼的 options）才就地改，省掉第二个请求对象。
+
+克隆体必须带 `Symbol.for("dsh-sunder.re-entry")`，否则监听器会拦到自己的克隆请求 → 无限递归。**用 `Symbol.for` 而不是模块内 Symbol**：多个包实例（link 安装 + 打包安装同时存在）也能共享同一个 key。克隆请求走的是 `llm.stream()` → `streamWithRegistration()` → `ctx.waterfall(...)`（`dsh-llm/lib/index.js:2505-2508`），前面没有额外校验，所以展开冻结对象再造一个是合法且完整的。
 
 ---
 
