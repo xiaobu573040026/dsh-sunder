@@ -286,7 +286,7 @@ function main() {
   log(`步骤 5/8: 提交（分支 ${info.branch}${info.hasRemote ? "，远端 " + info.remote : "，无远端"}）`);
   if (!info.hasRemote && !args.noPush) fail("没有 origin 远端；先 gh repo create 或 --no-push");
   runOrFail("git", ["add", "-A"], "git add");
-  const commit = run("git", ["-c", "user.name=dsh-sunder", "-c", "user.email=sunder@localhost", "commit", "-m", `release: ${tag}`]);
+  const commit = run("git", ["-c", "user.name=xiaobu573040026", "-c", "user.email=xiaobu573040026@users.noreply.github.com", "commit", "-m", `release: ${tag}`]);
   if (commit.code !== 0 && !/nothing to commit|no changes added/i.test(commit.out + commit.err)) {
     fail(`git commit 失败\n${commit.err || commit.out}`);
   }
@@ -297,7 +297,7 @@ function main() {
   if (exists.code === 0) {
     log(`标签 ${tag} 已存在，跳过（绝不覆盖）`);
   } else {
-    runOrFail("git", ["-c", "user.name=dsh-sunder", "-c", "user.email=sunder@localhost", "tag", "-a", tag, "-m", `sunder ${tag}`], "git tag");
+    runOrFail("git", ["-c", "user.name=xiaobu573040026", "-c", "user.email=xiaobu573040026@users.noreply.github.com", "tag", "-a", tag, "-m", `sunder ${tag}`], "git tag");
   }
 
   if (args.noPush) {
