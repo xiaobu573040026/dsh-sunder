@@ -259,9 +259,13 @@ $ node bin/sunder.mjs verify
 
 1. `ctx.inject(["llm"], ...)` 显式声明，`llmRef` 由回调填充；
 2. `stats.lastError` 记录真实原因，面板「注入异常」指标有错时标红并显示原文；
-3. `verify` 新增第 7 项判据：`injects > 0` 但 `injected / already / cloneFallback` 全为 0 时**判红**，detail 直接给 `lastError`；
-4. 面板顶部加红框告警条「钩子在跑，但一次都没注入」；
-5. `test/verify.test.mjs` 把这个事故写成回归用例（拦截 35 次 0 生效 + `lastError` 必须判红）。
+3. `verify` 新增第 7 项判据，分两档：
+   - 拦截 ≥10 次但 `injected / already / cloneFallback` 全为 0 → 无条件判红；
+   - 样本 ≥10 且 `errors / injects ≥ 50%` → 也判红。
+4. 面板顶部红框告警条：零生效时标题「钩子在跑，但一次都没注入」，大面积失败时标题「注入大面积失败（N% 抛异常）」，正文给 `lastError` 原文；
+5. `test/verify.test.mjs` 把这个事故写成回归用例（拦截 35 次 0 生效必须判红；拦截 298 次只成功 3 次也必须判红）。
+
+第 3 项的第二档是第一版判据的补丁：只判「零生效」会放过 `injects=298 / injected=3 / errors=295` 这种形态——失败率 99%，但因为有 3 次侥幸成功，面板当时一片绿。**部分失败比全失败更难发现，因为它连告警都不触发。**
 
 第 7 项判据的存在本身，比「能破」更值钱：**它知道自己会在什么情况下骗人，并且会当场说出来。**
 
