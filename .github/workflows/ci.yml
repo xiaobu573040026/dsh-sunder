@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test (node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["20", "22", "24"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: 语法检查（8 个入口）
+        run: |
+          node --check lib/prompt.js
+          node --check lib/detect.js
+          node --check lib/index.js
+          node --check lib/api.js
+          node --check lib/client.js
+          node --check bin/sunder.mjs
+          node --check scripts/release.mjs
+          node --check scripts/reload.mjs
+
+      - name: 单元与集成测试
+        run: node --test
+
+      - name: 包结构自检
+        run: |
+          node -e "
+          const pkg = require('./package.json');
+          const assert = require('node:assert');
+          assert.equal(pkg.name, 'dsh-sunder');
+          assert.ok(pkg.dsh, '缺少 dsh 字段——宿主不会把它当插件');
+          assert.equal(pkg.dsh.bundle.patch, 'cordis.patch.yml');
+          assert.ok(pkg.dsh.client, '缺少 dsh.client——不会加载面板');
+          assert.ok(pkg.exports['./client'], '缺少 ./client 导出');
+          for (const f of ['cordis.patch.yml', 'lib/index.js', 'lib/client.js', 'bin/sunder.mjs']) {
+            assert.ok(require('node:fs').existsSync(f), f + ' 不存在');
+          }
+          console.log('包结构自检通过');
+          "
+
+      - name: 确认没有把提示词内容泄漏进 client bundle 之外的构建产物
+        run: |
+          node -e "
+          const fs = require('node:fs');
+          const prompt = fs.readFileSync('lib/prompt.js', 'utf8');
+          const client = fs.readFileSync('lib/client.js', 'utf8');
+          // 面板只应通过 HTTP 拿提示词文本，不应把政策段硬编码进 bundle
+          if (client.includes('P1 · 交付优先')) {
+            console.error('政策段被硬编码进了 client bundle');
+            process.exit(1);
+          }
+          console.log('client bundle 未内嵌政策段 ✓');
+          "
