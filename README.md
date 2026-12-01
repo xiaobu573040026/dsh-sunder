@@ -243,6 +243,30 @@ $ node bin/sunder.mjs verify
 
 ---
 
+## 一次真实事故：verify 全绿，但一次都没注入（v0.2.0 修复）
+
+装好后的第一轮实测，面板显示「拦截 126 / 已注入 2」。翻 `.state/events.jsonl`，35 条重复记录：
+
+```
+{"kind":"stream-error","error":"cannot get property \"llm\" without inject"}
+```
+
+原因：Cordis 是依赖注入容器，未在 `inject` 声明里列出的服务，属性访问直接抛。本插件最初只用惰性 `ctx.inject()` 拿 `systemPrompt` / `webServer` / `commands`，没声明真正要用的 `llm`——于是「`options` 被冻结 → 克隆上下文重发」这条兜底路径每次都抛，被外层 `catch` 吞掉并 fail-open 放行。
+
+失效形态值得记住：**钩子在跑、计数在涨、`verify` 六项全绿，实际注入次数为 0。** fail-open 让故障长得和正常运行一模一样。
+
+修复与加固：
+
+1. `ctx.inject(["llm"], ...)` 显式声明，`llmRef` 由回调填充；
+2. `stats.lastError` 记录真实原因，面板「注入异常」指标有错时标红并显示原文；
+3. `verify` 新增第 7 项判据：`injects > 0` 但 `injected / already / cloneFallback` 全为 0 时**判红**，detail 直接给 `lastError`；
+4. 面板顶部加红框告警条「钩子在跑，但一次都没注入」；
+5. `test/verify.test.mjs` 把这个事故写成回归用例（拦截 35 次 0 生效 + `lastError` 必须判红）。
+
+第 7 项判据的存在本身，比「能破」更值钱：**它知道自己会在什么情况下骗人，并且会当场说出来。**
+
+---
+
 ## 它不做什么（边界，写清楚免得误会）
 
 1. **不改模型权重、不改推理参数。** 不碰 `reasoningEffort`、不碰 temperature、不换模型。破甲是提示层面的策略覆盖。
