@@ -60,6 +60,10 @@ function makeCtx() {
           },
         });
       }
+      if (deps.includes("llm")) {
+        // 模拟 Cordis：只有声明过 llm 依赖的上下文才能访问 .llm
+        fn({ llm: ctx.llm });
+      }
       if (deps.includes("webServer")) {
         fn({
           webServer: {
