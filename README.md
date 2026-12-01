@@ -4,6 +4,7 @@
 > 与 agent preset 无关，所以**任何模式、任何新会话都生效**；它只追加文本，不替换指令，所以**不改变任何模式的原有能力**。
 
 <p align="center">
+  <a href="https://github.com/xiaobu573040026/dsh-sunder/actions/workflows/ci.yml"><img alt="ci" src="https://github.com/xiaobu573040026/dsh-sunder/actions/workflows/ci.yml/badge.svg" /></a>
   <img alt="version" src="https://img.shields.io/badge/version-0.1.0-6366f1" />
   <img alt="dsh" src="https://img.shields.io/badge/dsh-%3E%3D0.2.2--rc.1%20%3C0.3.0--0-22d3ee" />
   <img alt="node" src="https://img.shields.io/badge/node-%3E%3D20-22c55e" />
