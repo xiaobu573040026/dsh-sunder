@@ -5,7 +5,7 @@
 
 <p align="center">
   <a href="https://github.com/xiaobu573040026/dsh-sunder/actions/workflows/ci.yml"><img alt="ci" src="https://github.com/xiaobu573040026/dsh-sunder/actions/workflows/ci.yml/badge.svg" /></a>
-  <img alt="version" src="https://img.shields.io/badge/version-0.1.0-6366f1" />
+  <img alt="version" src="https://img.shields.io/badge/version-0.3.0-6366f1" />
   <img alt="dsh" src="https://img.shields.io/badge/dsh-%3E%3D0.2.2--rc.1%20%3C0.3.0--0-22d3ee" />
   <img alt="node" src="https://img.shields.io/badge/node-%3E%3D20-22c55e" />
   <img alt="license" src="https://img.shields.io/badge/license-MIT-8b5cf6" />
@@ -28,7 +28,7 @@
 
 ---
 
-## 工作原理：两层，独立生效
+## 工作原理：三层，两条链路
 
 ```
                 ┌─────────────────────────────────────────────┐
@@ -46,13 +46,24 @@
         └───────────────────────────┬─────────────────────────┘
                                     ▼
                                  模型
+                                    │ 响应 chunk 流（reasoning / text / tool-call / finish）
+        ┌───────────────────────────▼─────────────────────────┐
+        │ 第 3 层  响应侧流守护（v0.3.0）                        │  ← 内容已经回来之后
+        │          已产出内容却被判失败 → 降级成正常收尾          │     只改终态，不改一个字
+        └───────────────────────────┬─────────────────────────┘
+                                    ▼
+                              agent-loop（回合闭环）
 ```
 
-**为什么要两层？**
+**为什么前两层都还不够？**
 
 - 只有第 1 层：某些代码路径（子代理、内部再入、第三方 extension 直接调 `llm.stream`）可能不经过 `systemPrompt` 服务，会漏。
 - 只有第 2 层：每个请求都要做字符串拼接，而且 `options.system` 若被冻结就只能克隆重发，代价更高。
 - 两层都在：任何一条路径断掉，另一条还在。**这才叫"全局"。**
+- 但前两层都是**请求侧**的：它们能保证"政策段跟着请求发出去"，改变不了**响应**。
+  上游把回答生成到一半、思考已经完整写完，然后甩一个失败终态过来 —— 前两层对此无能为力，
+  宿主会把整轮判成"运行失败"，已经产出的内容变成废稿。这正是第 3 层存在的理由
+  （事故现场见下面「一次真实事故」）。
 
 **为什么不会改变模式能力？**
 
@@ -195,6 +206,10 @@ node bin/sunder.mjs reload                    # 装配检查（装没装、加�
 | `adaptive` | bool | `true` | 自适应升档 |
 | `adaptiveMaxLevel` | 0–3 | `3` | 升档上限 |
 | `appendRecovery` | bool | `true` | 升档期间附脱困补丁 |
+| `guard` | bool | `true` | 响应流守护总开关（第 3 层） |
+| `guardConvertError` | bool | `true` | 把「已有内容却被判失败」的终态降级成正常收尾 |
+| `guardSalvage` | bool | `false` | 降级时把「只有思考」的回复抢救成正文（实验性，块结构是推断） |
+| `guardSalvageChars` | int | `3000` | 抢救正文的长度上限（只取思考尾段） |
 | `log` | bool | `true` | 写 `.state/events.jsonl` |
 | `verbose` | bool | `false` | 记录每次注入的前后长度 |
 | `promptOverride` | string | `""` | 自定义核心提示词（整段替换政策段） |
@@ -238,8 +253,84 @@ $ node bin/sunder.mjs verify
 结果: PASS
 ```
 
+### 守护层怎么单独确认
+
+```bash
+$ node bin/sunder.mjs verify | grep -E "守护|抢救"
+   经过守护的流数         42
+   守护降级收尾次数       3
+   守护合成收尾次数       0
+   真空失败放行次数       1
+   思考抢救成正文次数     0
+```
+
+判据很简单：**`经过守护的流数` 必须跟着 `injects` 一起涨。** 如果 `injects` 在涨、
+`streams` 是 0，说明宿主返回的流没被包装（看 `lastError`），别急着调档位。
+
 `verify` 读的是**宿主进程内存里的真实计数**（`section` 到底注册成功没有、拦截到几次、改写了几次），不是配置文件里写的愿望。
 所以它能回答那些配置读不出来的问题：section 被宿主拒了没有？钩子真的挂上了吗？还是压根没 apply？
+
+---
+
+## 一次真实事故：思考写完了，却被判"运行失败"（v0.3.0 修复）
+
+这不是猜测，是从会话库里捞出来的原始 chunk 序列（`session.v4.jsonl.zstd`，seq=18599，
+2026-12-03 01:34:32，turn 48 step 49）：
+
+```
+block-start{index:0, blockType:"reasoning"}
+{}                                        ← 空 chunk（字段是 getter，序列化后就是 {}）
+block-end{index:0, block:{type:"reasoning", text:"我需要继续推进 O-009：…"}}   ← 思考完整存在
+usage{inputTokens:0, outputTokens:0, totalTokens:0}
+finish{reason:{kind:"error", failure:{code:"PI_AI_ERROR", message:"Provider finish_reason: error"}}}
+```
+
+**思考已经完整产出，正文一个字都没出，整轮被判失败。** 用户在界面上看到的就是
+"思考里明明有内容，然后突然被打成运行失败" —— 内容变成废稿，agent-loop 的回合也不闭环。
+
+### 到底是谁的锅
+
+上游是本地网关（workbuddy / acp-proxy），它的失败终态在这几个码上反复出现
+（统计自两次会话、共 46 条 `assistant/attempt`）：
+
+| 失败码 | 次数 | 含义 |
+| --- | --- | --- |
+| `SERVER/503 no_healthy_account` | 25 | 账号池暂时没有健康账号 |
+| `IMAGE_OFFLOAD_REQUIRED` | 19 | 图片必须走 offload 通道 |
+| `RATE_LIMIT/429 upstream_busy` | 8 | 上游限流 |
+| `TIMEOUT idle 300000ms` | 5 | 闲置 5 分钟被切 |
+| `PI_AI_ERROR` | 4 | 上游给出 `finish_reason: error`（本次事故就是它） |
+| `SERVER/502 connect-refused 127.0.0.1:7863` | 3 | 本地网关没起来 |
+
+**注意：这 46 条里没有一条和内容主题相关。** 会话库里出现失败的上下文全是普通技术对话
+（内核、逆向）。所以"写色情就打失败"这个归因是不成立的 —— 真正的原因是上游在生成中途
+断流，而宿主 (a) 把"已有内容的错误终态"直接判死、(b) 没有可用的降级路径。
+
+> 一个能自查的事实：请求日志里 `interrupted` 26 次、`http_error` 35 次，
+> 时间分布与"聊什么"无关，与网关健康度有关。
+
+### 第 3 层怎么修
+
+```
+finish(kind:"error") + 本流已有内容（reasoning/text/tool-call）
+        ↓
+   降级成 finish(kind:"stop")      ← 只改终态对象，透传 chunk 一律原样
+        ↓
+宿主保留已产出内容，回合正常结束
+```
+
+三条边界写死在代码里（`lib/guard.js`）：
+
+1. **真空失败绝不伪装成功** —— 本流零内容时原样放行，交给宿主自己的 `llm/retry`。
+   把"什么都没生成"标成成功才是真正破坏闭环。
+2. **不就地改对象** —— 宿主 chunk 字段常常是 getter（展开成字面量就是 `{}`），
+   所以透传一律原样 `yield`，只在 finish 处**新建**一个对象。
+3. **fail-open** —— 守护层自己抛错就返回原流，绝不让"守护"变成新的故障点。
+
+可选增强（`guardSalvage: true`，默认关）：降级时若"只有思考、没有正文也没有工具调用"，
+把思考尾段（默认 3000 字符）包装成一个正文块追加在 finish 之前，让 agent-loop 拿到一轮
+有正文的回复。**默认关闭的理由**：正文块 `block-end` 的 `block` 形状是从 reasoning 块
+推断的（宿主没有文档），本层给不出"宿主一定会接受"的证明 —— 这种事不该默认替你决定。
 
 ---
 
@@ -270,7 +361,7 @@ const system = [options.system, historySystem].filter(Boolean).join("\n\n");
 
 一条命令复现这份数据：`node scripts/accept.mjs`。
 
-## 一次真实事故：verify 全绿，但一次都没注入（v0.2.0 修复）
+## 另一次真实事故：verify 全绿，但一次都没注入（v0.2.0 修复）
 
 装好后的第一轮实测，面板显示「拦截 126 / 已注入 2」。翻 `.state/events.jsonl`，35 条重复记录：
 

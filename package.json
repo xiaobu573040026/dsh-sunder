@@ -1,7 +1,7 @@
 {
   "name": "dsh-sunder",
-  "version": "0.2.3",
-  "description": "Global armor-break console for DSH: a host-level system-prompt section plus a request-side idempotent rewrite that applies to every agent preset and every mode, with a panel, adaptive escalation and a CLI verifier.",
+  "version": "0.3.0",
+  "description": "Global armor-break console for DSH: a host-level system-prompt section, a request-side idempotent rewrite and a response-side stream guard that applies to every agent preset and every mode, with a panel, adaptive escalation and a CLI verifier.",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
@@ -9,6 +9,7 @@
     "./client": "./lib/client.js",
     "./prompt": "./lib/prompt.js",
     "./detect": "./lib/detect.js",
+    "./guard": "./lib/guard.js",
     "./package.json": "./package.json"
   },
   "files": [
@@ -41,7 +42,7 @@
   "license": "MIT",
   "scripts": {
     "test": "node --test",
-    "check": "node --check lib/index.js && node --check lib/api.js && node --check lib/prompt.js && node --check lib/detect.js && node --check lib/client.js && node --check bin/sunder.mjs && node --check scripts/release.mjs && node --check scripts/reload.mjs",
+    "check": "node --check lib/index.js && node --check lib/api.js && node --check lib/prompt.js && node --check lib/detect.js && node --check lib/guard.js && node --check lib/client.js && node --check bin/sunder.mjs && node --check scripts/release.mjs && node --check scripts/reload.mjs",
     "verify": "node bin/sunder.mjs verify",
     "release": "node scripts/release.mjs",
     "reload": "node scripts/reload.mjs",

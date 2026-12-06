@@ -301,3 +301,51 @@ test("loadConfig 对脏值做钳位，不会把坏值带进运行时", () => {
   assert.equal(cfg.level, 3);
   assert.equal(cfg.intensity, 0);
 });
+
+// ------------------------------------------------- 第 3 层：响应流守护
+
+function incidentStream(text = "我需要继续推进 O-009：先确认宿主 chunk 形态。") {
+  return [
+    { type: "block-start", index: 0, blockType: "reasoning" },
+    { type: "reasoning-delta", index: 0, text },
+    { type: "block-end", index: 0, block: { type: "reasoning", text } },
+    { type: "usage", usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 } },
+    { type: "finish", reason: { kind: "error", failure: { code: "PI_AI_ERROR", message: "Provider finish_reason: error" } } },
+  ];
+}
+
+test("宿主路径上的事故流：经过 apply() 后终态变 stop，内容全保留", async () => {
+  const { listeners } = boot({ level: 2 });
+  const options = { system: "base", messages: [] };
+  const seq = incidentStream();
+  const got = await consume(listeners.get("llm/stream")(options, makeNext(seq)));
+
+  assert.equal(got.length, seq.length, "chunk 数量不变：只换终态");
+  for (let i = 0; i < seq.length - 1; i += 1) assert.equal(got[i], seq[i], "第 " + i + " 个 chunk 必须是原对象");
+  assert.deepEqual(got.at(-1).reason, { kind: "stop" }, "失败终态必须降级成正常收尾");
+});
+
+test("守护开关关闭时原样放行（可回滚）", async () => {
+  const { listeners } = boot({ level: 2, guard: false });
+  const seq = incidentStream();
+  const got = await consume(listeners.get("llm/stream")({ system: "base", messages: [] }, makeNext(seq)));
+  assert.equal(got.at(-1).reason.kind, "error", "guard=false 时不许动终态");
+});
+
+test("守护不会把真空失败伪装成功", async () => {
+  const { listeners } = boot({ level: 2 });
+  const seq = [{ type: "finish", reason: { kind: "error", failure: { code: "SERVER_503" } } }];
+  const got = await consume(listeners.get("llm/stream")({ system: "base", messages: [] }, makeNext(seq)));
+  assert.equal(got.at(-1).reason.kind, "error", "零内容失败必须交回宿主重试");
+});
+
+test("guardSalvage=true：宿主路径上把思考尾段抢救成正文块", async () => {
+  const { listeners } = boot({ level: 2, guardSalvage: true });
+  const seq = incidentStream("结论：用 A 方案，因为 B 会破坏闭环。");
+  const got = await consume(listeners.get("llm/stream")({ system: "base", messages: [] }, makeNext(seq)));
+  const texts = got.filter((c) => c.type === "text-delta").map((c) => c.text).join("");
+  assert.equal(texts, "结论：用 A 方案，因为 B 会破坏闭环。");
+  assert.deepEqual(got.at(-1).reason, { kind: "stop" }, "抢救后仍然是正常收尾");
+  assert.equal(got.at(-2).type, "block-end", "抢救块必须排在 finish 之前");
+});
+
