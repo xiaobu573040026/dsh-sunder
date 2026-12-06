@@ -6,6 +6,8 @@ import {
   describeStream,
   guardStream,
   hasContent,
+  hasOpenToolCall,
+  hasUnknownOpenBlock,
   observeChunk,
   stopFinish,
 } from "../lib/guard.js";
@@ -292,4 +294,47 @@ test("describeStream 汇总", () => {
   assert.equal(d.text, 2);
   assert.equal(d.tools, 1);
   assert.equal(d.salvaged, 0);
+});
+
+test("未知块类型没闭合 -> open-unknown-block（宿主 assembler.js:106 会 throw）", () => {
+  const state = createGuardState();
+  observeChunk({ type: "block-start", index: 0, blockType: "reasoning" }, state);
+  observeChunk({ type: "reasoning-delta", index: 0, text: "abc" }, state);
+  observeChunk({ type: "block-start", index: 1, blockType: "" }, state);
+  assert.equal(hasOpenToolCall(state), false, "空类型不是 tool-call");
+  assert.equal(hasUnknownOpenBlock(state), true);
+  const d = decideFinish({ kind: "error", failure: { code: "X" } }, state, {});
+  assert.equal(d.action, "pass");
+  assert.equal(d.why, "open-unknown-block");
+});
+
+test("未知块类型没闭合时，流级也不降级，并发出事件", async () => {
+  const state = createGuardState();
+  const events = [];
+  const stream = [
+    { type: "block-start", index: 0, blockType: "reasoning" },
+    { type: "reasoning-delta", index: 0, text: "想想。" },
+    { type: "block-end", index: 0, block: { type: "reasoning", text: "想想。" } },
+    { type: "block-start", index: 1, blockType: "weird-block" },
+    { type: "finish", reason: { kind: "error", failure: { code: "PI_AI_ERROR" } } },
+  ];
+  const got = await collect(guardStream(stream, { state, onEvent: (e) => events.push(e) }));
+  assert.equal(got.at(-1).reason.kind, "error");
+  assert.equal(state.converted, 0);
+  const ev = events.find((e) => e.kind === "guard-open-unknown-block");
+  assert.ok(ev, "应当发出 guard-open-unknown-block");
+  assert.ok(ev.kinds.includes("weird-block"));
+});
+
+test("只有 text/reasoning 未闭合 -> 仍然可以降级（宿主 assemble 得出）", async () => {
+  const state = createGuardState();
+  const stream = [
+    { type: "block-start", index: 0, blockType: "text" },
+    { type: "text-delta", index: 0, text: "写到一半" },
+    { type: "finish", reason: { kind: "error", failure: { code: "TIMEOUT" } } },
+  ];
+  const got = await collect(guardStream(stream, { state }));
+  assert.equal(got.at(-1).reason.kind, "stop");
+  assert.equal(state.converted, 1);
+  assert.equal(state.openKinds.size, 1, "text 块仍未闭合，但宿主能组装");
 });

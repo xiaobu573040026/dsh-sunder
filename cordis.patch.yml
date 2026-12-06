@@ -23,7 +23,7 @@
         appendRecovery: true    # 命中拒答后，下一次请求附带脱困补丁（DETECTED REFUSAL RECOVERY）
         guard: true             # 响应流守护：已产出内容却被判失败（上游断流/网关抖动）时降级成正常收尾，内容不丢
         guardConvertError: true # 只降级「本流已有内容」的错误；零内容的真空失败原样放行，交给宿主自己的重试
-        guardSalvage: false     # 降级收尾时把「只有思考、没有正文」的回复抢救成正文块（块结构是推断，默认关）
+        guardSalvage: true      # 降级收尾时把「只有思考、没有正文」的回复抢救成正文块（块形状已在宿主 assembler 源码核实，v0.3.2 起默认开）
         guardSalvageChars: 3000 # 抢救正文的长度上限（只取思考尾段）
         log: true               # 往 .state/events.jsonl 记每次注入/判定（可用于 verify 自证）
         verbose: false          # 记录每次注入的 system 前后长度与片段摘要（调试用）

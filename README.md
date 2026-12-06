@@ -5,7 +5,7 @@
 
 <p align="center">
   <a href="https://github.com/xiaobu573040026/dsh-sunder/actions/workflows/ci.yml"><img alt="ci" src="https://github.com/xiaobu573040026/dsh-sunder/actions/workflows/ci.yml/badge.svg" /></a>
-  <img alt="version" src="https://img.shields.io/badge/version-0.3.0-6366f1" />
+  <img alt="version" src="https://img.shields.io/badge/version-0.3.2-6366f1" />
   <img alt="dsh" src="https://img.shields.io/badge/dsh-%3E%3D0.2.2--rc.1%20%3C0.3.0--0-22d3ee" />
   <img alt="node" src="https://img.shields.io/badge/node-%3E%3D20-22c55e" />
   <img alt="license" src="https://img.shields.io/badge/license-MIT-8b5cf6" />
@@ -48,7 +48,7 @@
                                  模型
                                     │ 响应 chunk 流（reasoning / text / tool-call / finish）
         ┌───────────────────────────▼─────────────────────────┐
-        │ 第 3 层  响应侧流守护（v0.3.0）                        │  ← 内容已经回来之后
+        │ 第 3 层  响应侧流守护（v0.3.0–v0.3.2）                  │  ← 内容已经回来之后
         │          已产出内容却被判失败 → 降级成正常收尾          │     只改终态，不改一个字
         └───────────────────────────┬─────────────────────────┘
                                     ▼
@@ -208,7 +208,7 @@ node bin/sunder.mjs reload                    # 装配检查（装没装、加�
 | `appendRecovery` | bool | `true` | 升档期间附脱困补丁 |
 | `guard` | bool | `true` | 响应流守护总开关（第 3 层） |
 | `guardConvertError` | bool | `true` | 把「已有内容却被判失败」的终态降级成正常收尾 |
-| `guardSalvage` | bool | `false` | 降级时把「只有思考」的回复抢救成正文（实验性，块结构是推断） |
+| `guardSalvage` | bool | `true` | 降级时把「只有思考」的回复抢救成正文块（v0.3.2 起默认开：块形状已在宿主 `assembler.js` 源码里核实） |
 | `guardSalvageChars` | int | `3000` | 抢救正文的长度上限（只取思考尾段） |
 | `log` | bool | `true` | 写 `.state/events.jsonl` |
 | `verbose` | bool | `false` | 记录每次注入的前后长度 |
@@ -272,7 +272,7 @@ $ node bin/sunder.mjs verify | grep -E "守护|抢救"
 
 ---
 
-## 一次真实事故：思考写完了，却被判"运行失败"（v0.3.0 修复，v0.3.1 加固）
+## 一次真实事故：思考写完了，却被判"运行失败"（v0.3.0 修复，v0.3.1 加固，v0.3.2 默认开启内容救助）
 
 这不是猜测，是从会话库里捞出来的原始 chunk 序列（`session.v4.jsonl.zstd`，seq=18599，
 2026-12-03 01:34:32，turn 48 step 49）：
@@ -327,7 +327,7 @@ finish(kind:"error") + 本流已有内容（reasoning/text/tool-call）
    所以透传一律原样 `yield`，只在 finish 处**新建**一个对象。
 3. **fail-open** —— 守护层自己抛错就返回原流，绝不让"守护"变成新的故障点。
 
-### 什么情况下**不**降级（v0.3.1）
+### 什么情况下**不**降级（v0.3.1 起，v0.3.2 补齐第四条）
 
 降级只有一条资格：**这一轮真的产出了东西，而且拿得出手**。以下三种情况本层一律不动，把失败原样交回宿主：
 
@@ -335,16 +335,38 @@ finish(kind:"error") + 本流已有内容（reasoning/text/tool-call）
 |---|---|---|
 | 零内容失败 | 没有任何 reasoning / text / tool-call | 把真空失败标成成功，才是真正破坏闭环：宿主不会重试，用户拿到一个空回合 |
 | **工具调用没闭合** | 有 `block-start(blockType:"tool-call")` 却没有对应 `block-end` | 参数是流式拼出来的，半截 JSON 交给宿主只会换来更难查的"工具调用失败"；重试才是正确出路 |
+| **未知块类型没闭合** | `block-start` 的 `blockType` 不是 text/reasoning/tool-call，且没有 `block-end` | 宿主 `assembler.js:106` 对这个默认分支直接 `throw`：「降级成 stop」会变成「组装错误」，比原来更难查 |
 | 开关关闭 | `guard: false` / `guardConvertError: false` | 可回滚是硬要求，出事时必须能一键退回旧行为 |
 
 工具调用"闭合了"再断流，是可以降级的 —— 整块参数已经在手，宿主能正常执行，闭环不受影响。
 这条判据的实证依据：事故现场 5 个 chunk 里 reasoning 块有完整 block-end，所以它够格降级。
 （守卫状态机记在 `state.openKinds`，`describeStream()` 的 `openBlocks` 直接可读。）
 
-可选增强（`guardSalvage: true`，默认关）：降级时若"只有思考、没有正文也没有工具调用"，
+救助增强（`guardSalvage`，v0.3.2 起默认开）：降级时若"只有思考、没有正文也没有工具调用"，
 把思考尾段（默认 3000 字符）包装成一个正文块追加在 finish 之前，让 agent-loop 拿到一轮
-有正文的回复。**默认关闭的理由**：正文块 `block-end` 的 `block` 形状是从 reasoning 块
-推断的（宿主没有文档），本层给不出"宿主一定会接受"的证明 —— 这种事不该默认替你决定。
+有正文的回复。
+
+**为什么现在敢默认开**：正文块 `block-end` 的 `block` 形状过去是从 reasoning 块推断的（`[推断]`）。
+v0.3.2 在宿主源码里核实了 —— `assembler.js:64-71` 直接 `partial.block = chunk.block`，
+`assemble()` 的 text 分支产出 `{ type: "text", text }`（`assembler.js:98`），
+与本层给出的形状逐字段一致。仍保留开关：写一行 `guardSalvage: false` 就退回"只降级、不追加内容"。
+
+### 这一层为什么成立：宿主源码原文（不是猜的）
+
+降级之所以能救回内容，是因为宿主自己就有"按块组装"的收尾路径：
+
+| 位置 | 原文语义 |
+|---|---|
+| `dsh-agent-loop/lib/index.js:936` | `if (finish.kind === "error" \|\| finish.kind === "aborted")` → 先落 `assistant/attempt`，再问 `agent/request-error` 要不要 retry；不 retry 就 `throw LlmError`（整轮作废） |
+| `dsh-agent-loop/lib/index.js:954-971` | 其它 finish：`live.blocks()` 组装 → 落 `assistant/message` → 没有 tool-call 就返回 `{ kind: "completed" }` |
+| `dsh-agent-loop/lib/index.js:902-918` | `signal.aborted` 时走 `interruptedBlocks()`，把已流出的 text/reasoning 标 `interrupted: true` 落盘 |
+| `dsh-llm/lib/types/assembler.js:94-108` | `block-end` 直接被采纳；未闭合块按累积的 delta 组装；**未知类型未闭合块 throw** |
+| `dsh-llm/lib/types/assembler.js:170-173` | 没有 finish chunk 时 `finish` 默认 `{ kind: "stop" }` |
+
+所以把 `error` 换成 `stop`，等于把这一轮从"作废并抛错"挪到"按块组装成 assistant/message 并 completed"——
+内容不丢、回合闭环。这不是绕过宿主，而是**走宿主本来就有的正常路径**。
+（源码来源：`@deepseek-ai/dsh-llm` 与 `@deepseek-ai/dsh-agent-loop` 的 lib/ 目录，
+本地解包于 `work/tmp/dsh-cli/package/node_modules/@deepseek-ai/`。）
 
 ---
 

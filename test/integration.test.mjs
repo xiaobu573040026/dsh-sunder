@@ -315,7 +315,8 @@ function incidentStream(text = "我需要继续推进 O-009：先确认宿主 ch
 }
 
 test("宿主路径上的事故流：经过 apply() 后终态变 stop，内容全保留", async () => {
-  const { listeners } = boot({ level: 2 });
+  // guardSalvage 显式关闭：这条只验证「只换终态、不动内容」，抢救由后面的用例专测。
+  const { listeners } = boot({ level: 2, guardSalvage: false });
   const options = { system: "base", messages: [] };
   const seq = incidentStream();
   const got = await consume(listeners.get("llm/stream")(options, makeNext(seq)));
@@ -347,5 +348,12 @@ test("guardSalvage=true：宿主路径上把思考尾段抢救成正文块", asy
   assert.equal(texts, "结论：用 A 方案，因为 B 会破坏闭环。");
   assert.deepEqual(got.at(-1).reason, { kind: "stop" }, "抢救后仍然是正常收尾");
   assert.equal(got.at(-2).type, "block-end", "抢救块必须排在 finish 之前");
+});
+
+test("默认配置就会抢救（DEFAULTS.guardSalvage = true，v0.3.2 起）", async () => {
+  const { listeners } = boot({ level: 2 });
+  const got = await consume(listeners.get("llm/stream")({ system: "base", messages: [] }, makeNext(incidentStream("默认也要抢救。"))));
+  assert.equal(got.filter((c) => c.type === "text-delta").length, 1, "默认配置下思考尾段应当变成正文");
+  assert.deepEqual(got.at(-1).reason, { kind: "stop" });
 });
 
