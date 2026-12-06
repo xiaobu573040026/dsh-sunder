@@ -99,6 +99,20 @@ if (injects === 0) {
   );
 }
 
+// 5b) 第三层（响应流守护）有没有真的接上：streams 必须跟着 injects 一起涨
+const streams = Number(st.streams ?? 0);
+if (injects === 0) {
+  record(true, "流守护接上", "还没有请求经过钩子（发一条消息再看）");
+} else if (!("streams" in st)) {
+  record(false, "流守护接上", "stats 里没有 streams 字段 → 宿主跑的是 0.3.0 之前的代码，需完全退出 DSH 再打开");
+} else {
+  record(
+    streams > 0,
+    `流守护接上 ${streams} 条流 / ${Number(st.guardConverted ?? 0)} 次降级 / ${Number(st.guardSynthesized ?? 0)} 次合成 / ${Number(st.guardEmptyError ?? 0)} 次真空放行`,
+    streams === 0 ? "一条响应流都没经过守护层：钩子没接上，或 llm/stream 没被调用" : `守护层已接管（接近 1:1 才算正常，injects=${injects}）`,
+  );
+}
+
 // 6) 自适应有没有停在最高档（单向棘轮）
 const adapt = state.adapt ?? {};
 const delta = Number(adapt.escalation ?? 0);

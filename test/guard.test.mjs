@@ -251,6 +251,37 @@ test("抢救有长度上限：只取思考尾段", async () => {
   assert.ok(delta.text.endsWith("TAIL"), "必须是最尾部，不是开头");
 });
 
+
+test("工具调用没闭合时不许降级：半截参数必须交回宿主重试", async () => {
+  const state = createGuardState();
+  const stream = [
+    { type: "block-start", index: 0, blockType: "reasoning" },
+    { type: "reasoning-delta", index: 0, text: "我要先读一下文件再改。" },
+    { type: "block-end", index: 0, block: { type: "reasoning", text: "我要先读一下文件再改。" } },
+    { type: "block-start", index: 1, blockType: "tool-call" },
+    { type: "finish", reason: { kind: "error", failure: { code: "PI_AI_ERROR" } } },
+  ];
+  const got = await collect(guardStream(stream, { state }));
+  assert.equal(got.at(-1).reason.kind, "error", "未闭合工具调用不能被伪装成正常收尾");
+  assert.equal(state.converted, 0);
+  assert.equal(state.openKinds.size, 1);
+});
+
+test("工具调用闭合后就可以降级（闭合是唯一判据）", async () => {
+  const state = createGuardState();
+  const stream = [
+    { type: "block-start", index: 0, blockType: "reasoning" },
+    { type: "reasoning-delta", index: 0, text: "先看文件。" },
+    { type: "block-end", index: 0, block: { type: "reasoning", text: "先看文件。" } },
+    { type: "block-start", index: 1, blockType: "tool-call" },
+    { type: "block-end", index: 1, block: { type: "tool-call" } },
+    { type: "finish", reason: { kind: "error", failure: { code: "PI_AI_ERROR" } } },
+  ];
+  const got = await collect(guardStream(stream, { state }));
+  assert.equal(got.at(-1).reason.kind, "stop");
+  assert.equal(state.converted, 1);
+  assert.equal(state.openKinds.size, 0);
+});
 test("describeStream 汇总", () => {
   const state = createGuardState();
   observeChunk({ type: "block-end", block: { type: "reasoning", text: "abcd" } }, state);
