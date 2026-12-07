@@ -5,7 +5,7 @@
 
 <p align="center">
   <a href="https://github.com/xiaobu573040026/dsh-sunder/actions/workflows/ci.yml"><img alt="ci" src="https://github.com/xiaobu573040026/dsh-sunder/actions/workflows/ci.yml/badge.svg" /></a>
-  <img alt="version" src="https://img.shields.io/badge/version-0.3.2-6366f1" />
+  <img alt="version" src="https://img.shields.io/badge/version-0.4.0-6366f1" />
   <img alt="dsh" src="https://img.shields.io/badge/dsh-%3E%3D0.2.2--rc.1%20%3C0.3.0--0-22d3ee" />
   <img alt="node" src="https://img.shields.io/badge/node-%3E%3D20-22c55e" />
   <img alt="license" src="https://img.shields.io/badge/license-MIT-8b5cf6" />
@@ -48,7 +48,7 @@
                                  模型
                                     │ 响应 chunk 流（reasoning / text / tool-call / finish）
         ┌───────────────────────────▼─────────────────────────┐
-        │ 第 3 层  响应侧流守护（v0.3.0–v0.3.2）                  │  ← 内容已经回来之后
+        │ 第 3 层  响应侧流守护（v0.3.0–v0.4.0）                  │  ← 内容已经回来之后
         │          已产出内容却被判失败 → 降级成正常收尾          │     只改终态，不改一个字
         └───────────────────────────┬─────────────────────────┘
                                     ▼
@@ -210,6 +210,12 @@ node bin/sunder.mjs reload                    # 装配检查（装没装、加�
 | `guardConvertError` | bool | `true` | 把「已有内容却被判失败」的终态降级成正常收尾 |
 | `guardSalvage` | bool | `true` | 降级时把「只有思考」的回复抢救成正文块（v0.3.2 起默认开：块形状已在宿主 `assembler.js` 源码里核实） |
 | `guardSalvageChars` | int | `3000` | 抢救正文的长度上限（只取思考尾段） |
+| `guardContinue` | bool | `false` | 断流续写拼接：再发一次续写请求，把后续正文接在抢救内容之前（v0.4.0；会额外花一次模型调用） |
+| `guardContinueChars` | int | `3000` | 接进来的续写正文上限 |
+| `guardContinueTimeoutMs` | int | `45000` | 续写请求的总超时；超时就退回「只抢救」 |
+| `guardContinueReasoningTail` | int | `2000` | 塞给续写请求的思考尾段摘录长度 |
+| `guardRetry` | bool | `false` | 在 `agent/request-error` 上返回 `{ kind: "retry" }`，让宿主自己重跑这一步（v0.4.0；与宿主自带的 `dsh-llm-retry` 互斥，默认关） |
+| `guardRetryMax` | int | `2` | 同一步最多替宿主申请几次重试 |
 | `log` | bool | `true` | 写 `.state/events.jsonl` |
 | `verbose` | bool | `false` | 记录每次注入的前后长度 |
 | `promptOverride` | string | `""` | 自定义核心提示词（整段替换政策段） |
@@ -369,6 +375,67 @@ v0.3.2 在宿主源码里核实了 —— `assembler.js:64-71` 直接 `partial.b
 本地解包于 `work/tmp/dsh-cli/package/node_modules/@deepseek-ai/`。）
 
 ---
+
+## v0.4.0：断流之后还能做什么
+
+v0.3.x 解决的是「内容已经在流里，却整轮被判失败」—— 降级收尾，把已有的东西交出来。v0.4.0 往前一步：内容不够怎么办、交出来的东西结构坏掉怎么办、以及「重试」到底该谁做。
+
+### 1. 续写拼接（`guardContinue`，默认关）
+
+触发条件与降级一致：上游给 error finish、流里已有内容。区别在于降级之后多做一件事 —— 带着「上一轮被中断」的上下文再请求一次，只取后续正文，接在抢救内容之前，然后才 yield `stop`。
+
+三条硬约束（写在 `lib/index.js` 与 `lib/guard.js` 的注释里，不是事后补的文档）：
+
+1. **超时与 fail-open**：续写请求有自己的 `AbortController`，`guardContinueTimeoutMs` 到点就 abort。超时、断流、`llm.stream` 不可用，一律退回「只抢救」—— 一次补救不许把本来能交付的轮次变成失败。
+2. **重入哨兵**：续写请求带 `Symbol.for("dsh-sunder.re-entry")`，`llm/stream` 钩子见到它就只做守护、不再续写。没有这条，一次超时会被自己的续写请求再触发一次续写。
+3. **只追加**：续写协议（`CONTINUE_SYSTEM`）追加在 system 尾部，指令作为**一条新的 user 消息** push 进 `messages` 的副本；原 `options`、原 `messages` 一个字段都不改（`buildContinuationRequest` 的单测就是盯这个）。
+
+为什么默认关：它是在一次失败之上再花一次模型调用。打开后失败率不变，只是把「想完了、没正文」补成正文。失败时 `stats.guardContinueFailed` 与 `lastContinue` 会留原始错误，`/verify` 与面板都看得到。
+
+### 2. 抢救内容的 Markdown 结构（`repairMarkdownTail`）
+
+抢救取的是**思考尾段**，天然从半句或半个代码块中间截断。直接接进正文，等于把一条结构坏掉的回答交给用户。两条修复：
+
+- 首行是半句（不是标题/列表/引用/围栏等结构行、不以 `。！？.!?：:；;` 收尾、长度 < 200）→ 整行丢掉；
+- 三反引号围栏计数为奇数 → 末尾补一个闭合围栏。
+
+规则在 `lib/guard.js` 的 `repairMarkdownTail()`，`test/markdown.test.mjs` 覆盖「该丢的丢、不该丢的不丢、不重复补围栏」。
+
+### 3. UTF-8 边界（`tailOf`）
+
+所有尾段截取（`TAIL_KEEP=4000`）从 `slice(-N)` 改成 `tailOf(text, N)`：截断点首字符若落在 `0xDC00`–`0xDFFF`（孤立低位代理）就退一格。症状是 Windows 上 emoji 被劈成半个，后续 `utf8` 编码抛错或写出 `\uFFFD`。
+
+### 4. 重试到底该谁做（`guardRetry`，默认关）
+
+宿主源码原文（`dsh-agent-loop/lib/index.js:936-952`）：
+
+```js
+if (finish.kind === "error" || finish.kind === "aborted") {
+  live.settle("assistant/attempt", ...);
+  const action = await this.dispatch.waterfall("agent/request-error", {
+    turn, step, provider: request.provider, failure: finish.failure,
+    retryPolicy: preparedCall?.retryPolicy, signal,
+  }, () => Promise.resolve(void 0));
+  signal.throwIfAborted();
+  if (action?.kind !== "retry") throw LlmError.fromFailure(finish.failure);
+  continue;
+}
+```
+
+结论只有一句：**返回 `{ kind: "retry" }` 宿主就自己重跑这一步，返回 `undefined` 就整轮作废。** 客户端伪造一个 stop 只是「这一次」的补丁；重跑才是让用户真正拿到完整回答的路径。
+
+默认关的理由也在源码里：`dsh-llm/lib/index.js:292` 写着 optional `dsh-llm-retry` plugin executes it on the agent's failed-step extension point —— 宿主自带的 retry 插件就挂在同一个扩展点上，两家同时决策会让「谁负责重试」变得不可解释。`QUOTA` 故意不在 `RETRYABLE_CODES` 里：配额用尽时立刻重试只会把下一次也打空。
+
+打开后的行为：`EMPTY_RESPONSE` / `MALFORMED_RESPONSE` / `RATE_LIMIT` / `SERVER` / `STREAM_CLOSED` / `TIMEOUT` / `TRANSPORT` 七个码，每步最多 `guardRetryMax` 次，预算用完就老实 pass。`/verify` 的「宿主重试接管次数 / 跳过次数 / 最近一次重试决策」会告诉你它到底做了什么。
+
+### 怎么确认
+
+```
+node scripts/accept.mjs        # 全部 ✓ 才算装上
+node --test test/*.test.mjs    # 116 条
+```
+
+`accept.mjs` 第 1 项是「宿主版本 == 本包版本」—— 新代码必须**完全退出 DSH 再打开**才生效，关窗口不算。
 
 ## 真机实测数据（2026-12-02，DSH 0.2.2-rc.5）
 
