@@ -2,6 +2,10 @@
 
 本文件记录每个版本"为什么改"，而不只是"改了什么"。格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [Archived] - 2026-12-14
+
+仓库进入只读归档（Archived），**不再维护**。最后版本 v0.4.0；此后不再接受 issue / PR，也不再有新版本。归档原因与「哪些结论仍然成立」的清单见 ARCHIVE.md。代码按 MIT 保持可读、可 fork。
+
 ## [0.4.0] - 2026-12-07
 
 HANDOFF 第五节排序的四件事一次做完：断流之后把正文接回来（续写拼接）、抢救内容的 Markdown 不再从半句/半个代码块中间切断、Windows 下思考块跨 UTF-8 边界不再切出半个 emoji、把重试交回宿主而不是客户端伪造终态。验收仍然是 `node scripts/accept.mjs`，测试从 106 条加到 116 条。
